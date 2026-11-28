@@ -111,8 +111,13 @@ enum ImageCodec {
         return output as Data
     }
     static func thumbnail(file: URL) -> NSImage? {
-        guard let source = CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+        thumbnail(source: CGImageSourceCreateWithURL(file as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary))
+    }
+    static func thumbnail(data: Data) -> NSImage? {
+        thumbnail(source: CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary))
+    }
+    private static func thumbnail(source: CGImageSource?) -> NSImage? {
+        guard let source, let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
                 kCGImageSourceThumbnailMaxPixelSize: 280,
@@ -142,6 +147,7 @@ final class HistoryStore: ObservableObject {
     private let imageBudget: Int
     private let imageProcessor: @Sendable (Data) throws -> Data
     private let queue = DispatchQueue(label: "com.kakitools.history", qos: .utility)
+    private let thumbnailQueue = DispatchQueue(label: "com.kakitools.history.thumbnails", qos: .userInitiated)
     private var pending: [String: ImageJob] = [:]
     private var imageReservations: [String: ImageJob] = [:]
     private var deferredImageFiles: Set<String> = []
@@ -556,16 +562,11 @@ final class HistoryStore: ObservableObject {
             thumbnailSources[item.id] = source
         }
         if let cached = thumbnails[item.id] { return cached }
-        if let value = item.thumb, let image = legacyThumbnail(value) { cache(image, id: item.id); return image }
-        guard let path = item.file else { return nil }
-        if let value = try? String(contentsOfFile: path + ".thumb", encoding: .utf8), let image = legacyThumbnail(value) {
-            cache(image, id: item.id); return image
-        }
-        guard loadingThumbnails[item.id] == nil else { return nil }
+        guard loadingThumbnails[item.id] == nil, source.thumb != nil || source.file != nil else { return nil }
         let ticket = UUID(); loadingThumbnails[item.id] = ticket
-        let id = item.id, file = URL(fileURLWithPath: path)
-        queue.async { [weak self] in
-            let image = autoreleasepool { ImageCodec.thumbnail(file: file) }
+        let id = item.id
+        thumbnailQueue.async { [weak self] in
+            let image = autoreleasepool { Self.loadThumbnail(source) }
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.loadingThumbnails[id] == ticket else { return }
                 self.loadingThumbnails[id] = nil
@@ -576,9 +577,16 @@ final class HistoryStore: ObservableObject {
         }
         return nil
     }
-    private func legacyThumbnail(_ value: String) -> NSImage? {
+    private nonisolated static func loadThumbnail(_ source: ThumbnailSource) -> NSImage? {
+        if let value = source.thumb, let image = legacyThumbnail(value) { return image }
+        guard let path = source.file else { return nil }
+        if let value = try? String(contentsOfFile: path + ".thumb", encoding: .utf8),
+           let image = legacyThumbnail(value) { return image }
+        return ImageCodec.thumbnail(file: URL(fileURLWithPath: path))
+    }
+    private nonisolated static func legacyThumbnail(_ value: String) -> NSImage? {
         guard let comma = value.firstIndex(of: ","), let data = Data(base64Encoded: String(value[value.index(after: comma)...])) else { return nil }
-        return NSImage(data: data)
+        return ImageCodec.thumbnail(data: data)
     }
     private func cache(_ image: NSImage, id: String) {
         thumbnails[id] = image; thumbnailOrder.removeAll { $0 == id }; thumbnailOrder.append(id)

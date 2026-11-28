@@ -361,23 +361,23 @@ struct StudioClient {
     // AVFoundation only reads through this guarded transport, never through a URL
     // containing account cookies. Refuse servers that ignore ranges instead of
     // silently downloading an entire video just to show a card.
-    func videoRange(_ raw: String, session: StudioSession, workspace: String, range: Range<Int64>) async throws -> StudioVideoChunk {
+    func videoRange(_ raw: String, session: StudioSession, workspace: String, range: Range<Int64>, allowShortEnd: Bool = false) async throws -> StudioVideoChunk {
         guard range.lowerBound >= 0, !range.isEmpty, range.count <= StudioVideoReader.chunkSize else { throw StudioError.invalidResponse }
         var request = try mediaRequest(raw, session: session, workspace: workspace)
         request.setValue("bytes=\(range.lowerBound)-\(range.upperBound - 1)", forHTTPHeaderField: "Range")
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        // Allow a small JSON error body even for the one-byte probe, so a 401
+        // Allow a small JSON error body even for short reads, so a 401
         // can expire the session instead of being mislabeled as a large video.
         let result = try await transport.perform(request, maximumBytes: max(Int64(range.count), 16 * 1024))
         defer { try? FileManager.default.removeItem(at: result.file) }
         try validateMedia(result.response, request: request)
         guard result.response.statusCode == 206,
               let header = result.response.value(forHTTPHeaderField: "Content-Range"),
-              let total = StudioVideoChunk.totalSize(header, range: range) else { throw StudioError.previewUnavailable }
+              let total = StudioVideoChunk.totalSize(header, range: range, allowShortEnd: allowShortEnd) else { throw StudioError.previewUnavailable }
         let mime = result.response.value(forHTTPHeaderField: "Content-Type")?.split(separator: ";").first?.lowercased() ?? ""
         guard mime.hasPrefix("video/") || mime == "application/octet-stream" else { throw StudioError.previewUnavailable }
         let data = try Data(contentsOf: result.file)
-        guard data.count == range.count else { throw StudioError.invalidResponse }
+        guard Int64(data.count) == min(total, range.upperBound) - range.lowerBound else { throw StudioError.invalidResponse }
         return StudioVideoChunk(data: data, total: total, mime: mime)
     }
 }

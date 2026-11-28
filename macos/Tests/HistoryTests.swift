@@ -66,7 +66,7 @@ func runHistoryTests() async throws {
     let png = try historyTestPNG()
     let legacyImage = legacyImages.appendingPathComponent("legacy.png")
     try png.write(to: legacyImage)
-    let legacyPreview = "data:image/png;base64," + png.base64EncodedString()
+    let legacyPreview = "data:image/png;base64," + (try historyTestPNG(width: 1, height: 2)).base64EncodedString()
     let legacyItems: [[String: Any]] = [
         ["id": "legacy-image", "type": "image", "file": "/old/location/legacy.png", "thumb": legacyPreview,
          "createdAt": 12, "pinned": true, "hash": "legacy-sha1", "size": ["width": 2, "height": 1], "bytes": png.count],
@@ -77,7 +77,13 @@ func runHistoryTests() async throws {
     let legacy = HistoryStore(directory: legacyDirectory)
     try check(!legacy.isReadOnly && legacy.items.count == 2, "legacy optional defaults decode")
     try check(legacy.items[0].file == legacyImage.path, "legacy image path relocates")
-    try check(legacy.thumbnail(for: legacy.items[0]) != nil, "legacy embedded data URL thumbnail")
+    let legacyItem = legacy.items[0]
+    try check(legacy.thumbnail(for: legacyItem) == nil, "legacy thumbnail starts loading asynchronously")
+    for _ in 0..<200 {
+        if legacy.thumbnail(for: legacyItem) != nil { break }
+        try await Task.sleep(nanoseconds: 1_000_000)
+    }
+    try check(legacy.thumbnail(for: legacyItem)?.size == NSSize(width: 1, height: 2), "legacy embedded data URL thumbnail is delivered")
     let backedUpPNG = try Data(contentsOf: legacyDirectory.appendingPathComponent("native-import-backup/images/legacy.png"))
     try check(backedUpPNG == png, "image import backup preserves data")
     legacy.flush()

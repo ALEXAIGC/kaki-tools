@@ -139,11 +139,14 @@ import AVKit
                             }
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 166, maximum: 220), spacing: 14)], spacing: 14) {
                                 ForEach(studio.visibleAssets) { asset in
-                                    StudioAssetCard(studio: studio, asset: asset, selected: selection.ids.contains(asset.id), accent: accent, viewportHeight: viewport.size.height, preview: { previewAsset = asset })
+                                    StudioAssetCard(asset: asset, selected: selection.ids.contains(asset.id), accent: accent,
+                                                    sessionRevision: studio.sessionRevision, libraryActive: studio.libraryActive,
+                                                    viewportHeight: viewport.size.height, loadThumbnail: studio.thumbnail,
+                                                    preview: { previewAsset = asset })
                                         .onTapGesture {
                                             searchFocused = false
                                             let flags = NSEvent.modifierFlags
-                                            if !selection.select(asset.id, visible: studio.visibleAssets.map(\.id), toggle: flags.contains(.command), range: flags.contains(.shift)) {
+                                            if !selection.select(asset.id, visible: studio.visibleAssetIDs, toggle: flags.contains(.command), range: flags.contains(.shift)) {
                                                 studio.setMessage("一次最多选择20项素材。")
                                             }
                                         }
@@ -173,7 +176,7 @@ import AVKit
             }
             .frame(minWidth: 680, minHeight: 480)
             .task { await studio.restoreSession() }
-            .onAppear { selection.reconcile(studio.visibleAssets.map(\.id)) }
+            .onAppear { selection.reconcile(studio.visibleAssetIDs) }
             .onExitCommand { close() }
             .task(id: "\(studio.libraryActive):\(studio.sessionRevision):\(studio.workspaceID)") {
                 guard studio.libraryActive, studio.user != nil else { return }
@@ -185,7 +188,7 @@ import AVKit
                     await studio.refresh(background: true)
                 }
             }
-            .onChange(of: studio.visibleAssets.map(\.id)) { ids in
+            .onChange(of: studio.visibleAssetIDs) { ids in
                 selection.reconcile(ids)
             }
             .onChange(of: studio.query) { _ in
@@ -196,7 +199,7 @@ import AVKit
                     await studio.refresh()
                 }
             }
-            .onChange(of: studio.sessionRevision) { _ in previewAsset = nil; selection.clear(); selection.reconcile(studio.visibleAssets.map(\.id)); searchTask?.cancel() }
+            .onChange(of: studio.sessionRevision) { _ in previewAsset = nil; selection.clear(); selection.reconcile(studio.visibleAssetIDs); searchTask?.cancel() }
             .onDisappear { searchTask?.cancel() }
     }
     private var toolbar: some View {
@@ -296,15 +299,24 @@ private struct StudioPrimaryButtonStyle: ButtonStyle {
 }
 
 @MainActor private struct StudioAssetCard: View {
-    @ObservedObject var studio: StudioStore
     let asset: StudioAsset
     let selected: Bool
     let accent: Color
-    var viewportHeight: CGFloat = 0
-    var preview: () -> Void = {}
+    let sessionRevision: Int
+    let libraryActive: Bool
+    let viewportHeight: CGFloat
+    let loadThumbnail: (StudioAsset) async -> NSImage?
+    let preview: () -> Void
     @State private var image: NSImage?
-    @State private var cardFrame: CGRect = .zero
-    private var nearby: Bool { viewportHeight > 0 && cardFrame.maxY >= -180 && cardFrame.minY <= viewportHeight + 180 }
+    @State private var nearby = false
+    private func isNearby(_ frame: CGRect) -> Bool {
+        // Keep cards loaded a little farther out than the initial preload boundary.
+        let margin: CGFloat = nearby ? 320 : 180
+        return viewportHeight > 0 && frame.maxY >= -margin && frame.minY <= viewportHeight + margin
+    }
+    private func updateNearby(_ value: Bool) {
+        if nearby != value { nearby = value }
+    }
     var body: some View {
         content
             .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
@@ -317,14 +329,19 @@ private struct StudioPrimaryButtonStyle: ButtonStyle {
             .accessibilityAddTraits(selected ? .isSelected : [])
             .background(GeometryReader { proxy in
                 let frame = proxy.frame(in: .named("studio-grid"))
-                Color.clear.onAppear { cardFrame = frame }.onChange(of: frame) { cardFrame = $0 }
+                let withinPreloadRange = isNearby(frame)
+                Color.clear
+                    .onAppear { updateNearby(withinPreloadRange) }
+                    .onChange(of: withinPreloadRange) { updateNearby($0) }
             })
-            .task(id: "\(studio.sessionRevision):\(asset.id):\(asset.url):\(asset.thumbUrl ?? ""):\(nearby):\(studio.libraryActive)") {
-                guard nearby else { image = nil; return }
-                guard studio.libraryActive else { image = nil; return }
-                image = await studio.thumbnail(asset)
+            .task(id: "\(sessionRevision):\(asset.id):\(asset.url):\(asset.thumbUrl ?? ""):\(nearby):\(libraryActive)") {
+                guard !Task.isCancelled else { return }
+                guard nearby, libraryActive else { image = nil; return }
+                let thumbnail = await loadThumbnail(asset)
+                guard !Task.isCancelled else { return }
+                image = thumbnail
             }
-            .onDisappear { image = nil }
+            .onDisappear { nearby = false; image = nil }
     }
     private var content: some View {
         VStack(alignment: .leading, spacing: 0) {

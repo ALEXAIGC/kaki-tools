@@ -1,5 +1,6 @@
 import Foundation
 import AppKit
+import Combine
 
 private struct StudioStubStep {
     let path: String
@@ -211,7 +212,7 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
     await deniedStore.login(email: "a@example.invalid", password: "test", code: "")
     let deniedPoster = await deniedStore.thumbnail(deniedStore.assets[0])
     try check(deniedPoster == nil && deniedStore.user == nil && credentials.sessions[.test] == nil, "one-byte video probe preserves 401 handling and removes expired credentials")
-    let late = StudioStubTransport([studioLoginStep(), StudioStubStep(path: "/api/workspaces", json: studioWorkspaceJSON), StudioStubStep(path: "/api/assets", json: videoPage), StudioStubStep(path: "/api/private-files/video-a", status: 206, headers: ["Content-Type":"video/mp4", "Content-Range":"bytes 0-0/100"], json: "x", delay: 120_000_000), StudioStubStep(path: "/api/jobs", json: "[]")])
+    let late = StudioStubTransport([studioLoginStep(), StudioStubStep(path: "/api/workspaces", json: studioWorkspaceJSON), StudioStubStep(path: "/api/assets", json: videoPage), StudioStubStep(path: "/api/private-files/video-a", status: 206, headers: ["Content-Type":"video/mp4", "Content-Range":"bytes 0-0/1"], json: "x", delay: 120_000_000), StudioStubStep(path: "/api/jobs", json: "[]")])
     let store = StudioStore(directory: directory, credentials: StudioMemoryCredentials(), transport: late)
     await store.login(email: "a@example.invalid", password: "test", code: "")
     let stream = try store.videoStream(store.assets[0])
@@ -240,6 +241,7 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
         StudioStubStep(path: "/api/assets", json: try page(["a", "b"], total: 3)),
         StudioStubStep(path: "/api/assets", status: 503, json: "{}"),
         StudioStubStep(path: "/api/assets", json: try page(["new", "b"], total: 2)),
+        StudioStubStep(path: "/api/assets", json: try page(["new", "b"], total: 2)),
         StudioStubStep(path: "/api/assets", json: empty, delay: 120_000_000),
         StudioStubStep(path: "/api/assets", json: try page(["searched"], total: 1))
     ])
@@ -259,6 +261,12 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
     try check(store.assets.map(\.id) == ["new", "a", "b"] && !store.syncNote.isEmpty, "failed background sync preserves the prior snapshot with retry feedback")
     await store.refresh(background: true)
     try check(store.assets.map(\.id) == ["new", "b"] && store.syncNote.isEmpty && store.lastSyncedAt != nil, "later successful snapshot removes deleted entries and clears sync error")
+    var duplicateAssets = 0, duplicateLoading = 0
+    let assetObserver = store.$assets.dropFirst().sink { _ in duplicateAssets += 1 }
+    let loadingObserver = store.$loadingAssets.dropFirst().sink { _ in duplicateLoading += 1 }
+    await store.refresh(background: true)
+    assetObserver.cancel(); loadingObserver.cancel()
+    try check(duplicateAssets == 0 && duplicateLoading == 0 && store.visibleAssetIDs == ["new", "b"], "unchanged background refresh keeps the visible snapshot without publishing foreground loading")
     let late = Task { await store.refresh(background: true) }
     try await Task.sleep(nanoseconds: 20_000_000)
     store.query = "searched"

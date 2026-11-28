@@ -9,7 +9,9 @@ import ImageIO
     @Published private(set) var workspaces: [StudioWorkspace] = []
     @Published private(set) var workspaceID = ""
     @Published private(set) var source: StudioSource = .library
-    @Published private(set) var assets: [StudioAsset] = []
+    @Published private(set) var assets: [StudioAsset] = [] {
+        didSet { updateVisibleAssets() }
+    }
     @Published private(set) var total = 0
     @Published private(set) var nextCursor: String?
     @Published private(set) var busy = false
@@ -41,7 +43,9 @@ import ImageIO
             }
         }
     }
-    @Published var kind = "all"
+    @Published var kind = "all" {
+        didSet { if kind != oldValue { updateVisibleAssets() } }
+    }
     @Published private(set) var logoutCleanupPending = false
     private var suppressedEnvironments = Set<StudioEnvironment>()
     private var session: StudioSession?
@@ -54,17 +58,27 @@ import ImageIO
     private var restored = false
     private var generation = 0
     private var searchGeneration = 0
+    private var backgroundSearchRevision: Int?
     private var loadedQuery: String?
     @Published private var mediaTasks: [UUID: Task<Void, Never>] = [:]
     private let thumbnails = NSCache<NSString, NSImage>()
     private let thumbnailWork = StudioMediaWork<String, NSImage?>(limit: 4)
     private var thumbnailRevision = 0
     private let decodeThumbnail: (URL) async -> Data?
+    private let decodeCachedThumbnail: (URL) async -> NSImage?
     private var videoStreams: [UUID: StudioVideoStream] = [:]
     private var posterSlots = Set<UUID>()
     private var failedPosters: [NSString: Date] = [:]
     init(directory: URL, credentials: StudioCredentialStore? = nil, transport: StudioTransport = StudioURLTransport(), cacheLimitMB: Int = 1024, cacheDays: Int = 7, cacheFolder: String = "", cacheVolumeUUID: String = "", cache: StudioDiskCache? = nil, thumbnailDecoder: ((URL) async -> Data?)? = nil) {
         decodeThumbnail = thumbnailDecoder ?? Self.thumbnailPNG
+        if let thumbnailDecoder {
+            decodeCachedThumbnail = { file in
+                guard let data = await thumbnailDecoder(file) else { return nil }
+                return NSImage(data: data)
+            }
+        } else {
+            decodeCachedThumbnail = Self.cachedThumbnail
+        }
         defaultCacheDirectory = directory.appendingPathComponent("studio-cache", isDirectory: true)
         let cacheDirectory = cacheFolder.isEmpty ? defaultCacheDirectory : URL(fileURLWithPath: cacheFolder, isDirectory: true).appendingPathComponent("Kaki Tools Cache", isDirectory: true)
         cacheLocation = cacheDirectory.path
@@ -98,7 +112,12 @@ import ImageIO
         guard user != nil, let session, session.valid, !workspaceID.isEmpty else { return nil }
         return (client, session, workspaceID)
     }
-    var visibleAssets: [StudioAsset] { assets.filter { kind == "all" || $0.kind == kind } }
+    private(set) var visibleAssets: [StudioAsset] = []
+    private(set) var visibleAssetIDs: [String] = []
+    private func updateVisibleAssets() {
+        visibleAssets = kind == "all" ? assets : assets.filter { $0.kind == kind }
+        visibleAssetIDs = visibleAssets.map(\.id)
+    }
     func setLibraryActive(_ value: Bool) { libraryActive = value }
     var syncStatus: String {
         if !syncNote.isEmpty { return syncNote }
@@ -219,15 +238,25 @@ import ImageIO
     func refresh(more: Bool = false, background: Bool = false) async {
         guard let saved = session, !workspaceID.isEmpty else { return }
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        if background && (!libraryActive || loadingAssets || loadedQuery != text || !mediaTasks.isEmpty) { return }
+        if background && (!libraryActive || loadingAssets || backgroundSearchRevision == searchGeneration || loadedQuery != text || !mediaTasks.isEmpty) { return }
         if more && (loadingAssets || nextCursor == nil || loadedQuery != text) { return }
         searchGeneration += 1
         let searchRevision = searchGeneration, revision = generation, api = client
         let ws = workspaceID, cursor = more ? nextCursor : nil
         let previous = assets, previousTotal = total
-        loadingAssets = true
-        if !background { message = "" }
-        defer { if generation == revision && searchGeneration == searchRevision { loadingAssets = false } }
+        if background {
+            backgroundSearchRevision = searchRevision
+        } else {
+            loadingAssets = true
+            message = ""
+        }
+        defer {
+            if background {
+                if backgroundSearchRevision == searchRevision { backgroundSearchRevision = nil }
+            } else if generation == revision && searchGeneration == searchRevision {
+                loadingAssets = false
+            }
+        }
         do {
             let page: StudioAssetPage
             if source == .recent { page = try await api.recent(saved, query: text) }
@@ -236,7 +265,9 @@ import ImageIO
             var result = page.items, resultCursor = page.nextCursor
             if background && previous.count > page.items.count && previous.prefix(page.items.count).elementsEqual(page.items) && page.total == previousTotal {
                 // Most checks fetch one metadata page; leave older loaded pages and scroll position intact.
-                lastSyncedAt = Date(); syncNote = ""; return
+                lastSyncedAt = Date()
+                if !syncNote.isEmpty { syncNote = "" }
+                return
             }
             if background && resultCursor != nil {
                 let priorIDs = Set(previous.map(\.id))
@@ -252,9 +283,13 @@ import ImageIO
             var merged = more ? previous : []
             var ids = Set(merged.map(\.id))
             for item in result where ids.insert(item.id).inserted { merged.append(item) }
-            assets = Array(merged.prefix(400)); total = page.total
-            nextCursor = assets.count >= 400 ? nil : resultCursor
-            loadedQuery = text; lastSyncedAt = Date(); syncNote = ""
+            let updatedAssets = Array(merged.prefix(400))
+            let updatedCursor = updatedAssets.count >= 400 ? nil : resultCursor
+            if assets != updatedAssets { assets = updatedAssets }
+            if total != page.total { total = page.total }
+            if nextCursor != updatedCursor { nextCursor = updatedCursor }
+            loadedQuery = text; lastSyncedAt = Date()
+            if !syncNote.isEmpty { syncNote = "" }
             if assets.count >= 400 && !background { message = "已显示前400条；可搜索定位更早的素材。" }
         } catch {
             if generation == revision && searchGeneration == searchRevision {
@@ -398,11 +433,12 @@ import ImageIO
                 let hasValidator = etag?.isEmpty == false || modified?.isEmpty == false
                 let sameVersion = hasValidator && (headMime.isEmpty || headMime == entry.mime) && (etag == nil || entry.headers["ETag"] == etag) && (modified == nil || entry.headers["Last-Modified"] == modified)
                 if sameVersion && (size == nil || size == entry.bytes),
-                   let lease = try await diskCache.leaseVersioned(key, responseURL: responseURL, maximumBytes: maximumBytes) {
+                   let lease = try await diskCache.leaseVersioned(key, responseURL: responseURL, maximumBytes: maximumBytes, readOnly: cachedOnly) {
                     let leased = lease.media
                     if generation != revision || cacheRevision != cacheVersion || Task.isCancelled { try? FileManager.default.removeItem(at: leased.file); throw CancellationError() }
                     if lease.version == lookup.version {
-                        await refreshCacheStats()
+                        if cachedOnly { scheduleCacheStats() }
+                        else { await refreshCacheStats() }
                         return leased
                     }
                     try? FileManager.default.removeItem(at: leased.file)
@@ -460,7 +496,7 @@ import ImageIO
             if let lease = try await diskCache.leaseVersioned(diskKey, responseURL: environment.baseURL, maximumBytes: 1024 * 1024) {
                 let cached = lease.media
                 defer { try? FileManager.default.removeItem(at: cached.file) }
-                if let png = await decodeThumbnail(cached.file), let image = NSImage(data: png) {
+                if let image = await decodeCachedThumbnail(cached.file) {
                     guard generation == revision, cacheRevision == cacheVersion, !Task.isCancelled else { return nil }
                     thumbnails.setObject(image, forKey: key, cost: Int(image.size.width * image.size.height * 4))
                     scheduleCacheStats(); return image
@@ -502,6 +538,21 @@ import ImageIO
             if generation == revision, case StudioError.http(401, _) = error { handle(error) }
             return nil
         }
+    }
+    private static func cachedThumbnail(_ file: URL) async -> NSImage? {
+        let image = await Task.detached(priority: .utility) { () -> CGImage? in
+            let options = [kCGImageSourceShouldCache: true, kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+                  CGImageSourceGetType(source) as String? == "public.png",
+                  CGImageSourceGetStatus(source) == .statusComplete,
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int, (1...280).contains(width),
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int, (1...280).contains(height),
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, options),
+                  CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { return nil }
+            return image
+        }.value
+        return image.map { NSImage(cgImage: $0, size: .zero) }
     }
     private nonisolated static func thumbnailPNG(_ file: URL) async -> Data? {
         await Task.detached(priority: .utility) { () -> Data? in

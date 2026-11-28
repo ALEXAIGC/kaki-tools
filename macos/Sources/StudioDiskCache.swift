@@ -152,15 +152,25 @@ actor StudioDiskCache {
     func lease(_ key: Key, responseURL: URL, maximumBytes: Int64) throws -> StudioHTTPFile? {
         try leaseVersioned(key, responseURL: responseURL, maximumBytes: maximumBytes)?.media
     }
-    func leaseVersioned(_ key: Key, responseURL: URL, maximumBytes: Int64) throws -> Lease? {
+    func leaseVersioned(_ key: Key, responseURL: URL, maximumBytes: Int64, readOnly: Bool = false) throws -> Lease? {
         guard available() else { return nil }
         load(); trim(); save()
         guard limit > 0, var entry = entries[key.value] else { return nil }
         guard entry.bytes <= maximumBytes else { throw StudioError.tooLarge }
         let leased = FileManager.default.temporaryDirectory.appendingPathComponent("kaki-cache-" + UUID().uuidString)
         do {
-            try FileManager.default.copyItem(at: file(key.value), to: leased)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: leased.path)
+            let original = file(key.value)
+            if readOnly {
+                // Cache writes replace the file, so a link pins the validated bytes.
+                do { try FileManager.default.linkItem(at: original, to: leased) }
+                catch {
+                    try FileManager.default.copyItem(at: original, to: leased)
+                    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: leased.path)
+                }
+            } else {
+                try FileManager.default.copyItem(at: original, to: leased)
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: leased.path)
+            }
             guard Int64(try leased.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? -1) == entry.bytes else { throw StudioError.invalidResponse }
             var headers = entry.headers; headers["Content-Type"] = entry.mime; headers["Content-Length"] = String(entry.bytes)
             let response = HTTPURLResponse(url: responseURL, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!

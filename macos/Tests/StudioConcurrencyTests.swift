@@ -56,7 +56,7 @@ private actor MediaConcurrencyTransport: StudioTransport {
         case "/api/auth/logout": body = Data()
         default:
             let range = request.value(forHTTPHeaderField: "Range")?.dropFirst(6).split(separator: "-").compactMap { Int64($0) }
-            let isMetadata = range?.count == 2 && range?[0] == 0 && range?[1] == 0
+            let isMetadata = range?.count == 2 && range?[0] == 0 && range?[1] == StudioVideoReader.chunkSize - 1
             if !isMetadata {
                 requests += 1; active += 1; maximumActive = max(active, maximumActive)
                 let id = UUID(), gate = MediaFixtureGate(); gates[id] = gate
@@ -203,8 +203,9 @@ private actor MediaConcurrencyTransport: StudioTransport {
     }
     let shared = reader()
     _ = try await shared.metadata()
-    let first = Task { try await shared.read(offset: 100, length: 20) }
-    let second = Task { try await shared.read(offset: 120, length: 20) }
+    let start = StudioVideoReader.chunkSize
+    let first = Task { try await shared.read(offset: start + 100, length: 20) }
+    let second = Task { try await shared.read(offset: start + 120, length: 20) }
     try await waitForMediaCondition { await transport.counters().active == 1 }
     try await Task.sleep(nanoseconds: 20_000_000)
     first.cancel()
@@ -219,7 +220,7 @@ private actor MediaConcurrencyTransport: StudioTransport {
 
     let seeking = reader()
     _ = try await seeking.metadata()
-    let reads = (0..<8).map { index in Task { try await seeking.read(offset: Int64(index) * StudioVideoReader.chunkSize, length: 20) } }
+    let reads = (1...8).map { index in Task { try await seeking.read(offset: Int64(index) * StudioVideoReader.chunkSize, length: 20) } }
     try await waitForMediaCondition { await transport.counters().active == 4 }
     let started = Date()
     for task in reads { task.cancel() }

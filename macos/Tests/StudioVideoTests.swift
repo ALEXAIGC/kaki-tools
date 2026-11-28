@@ -18,13 +18,14 @@ private actor StudioVideoFixtureTransport: StudioTransport {
         requests.append(request)
         guard let text = request.value(forHTTPHeaderField: "Range"), text.hasPrefix("bytes=") else { throw StudioError.invalidResponse }
         let bounds = text.dropFirst(6).split(separator: "-").compactMap { Int($0) }
-        guard bounds.count == 2, bounds[0] >= 0, bounds[1] < video.count else { throw StudioError.invalidResponse }
-        let data = video.subdata(in: bounds[0]..<(bounds[1] + 1))
+        guard bounds.count == 2, bounds[0] >= 0, bounds[0] < video.count, bounds[0] <= bounds[1] else { throw StudioError.invalidResponse }
+        let end = min(bounds[1], video.count - 1)
+        let data = video.subdata(in: bounds[0]..<(end + 1))
         guard data.count <= maximumBytes else { throw StudioError.tooLarge }
         transferred += data.count
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("kaki-video-test-" + UUID().uuidString)
         try data.write(to: file)
-        let headers = ["Content-Type": "video/mp4", "Content-Length": String(data.count), "Content-Range": invalidRange ? "bytes 0-999/1000" : "bytes \(bounds[0])-\(bounds[1])/\(video.count)"]
+        let headers = ["Content-Type": "video/mp4", "Content-Length": String(data.count), "Content-Range": invalidRange ? "bytes 0-999/1000" : "bytes \(bounds[0])-\(end)/\(video.count)"]
         return StudioHTTPFile(file: file, response: HTTPURLResponse(url: request.url!, statusCode: ignoresRange ? 200 : 206, httpVersion: nil, headerFields: headers)!)
     }
 }
@@ -95,8 +96,14 @@ private func makeStudioVideoFixture(_ file: URL) async throws -> Data {
     let first = try await cachedReader.read(offset: 100, length: 20)
     let second = try await cachedReader.read(offset: 120, length: 20)
     let cachedCount = await cached.requests.count
-    try check(first == video.subdata(in: 100..<120) && second == video.subdata(in: 120..<140) && cachedCount == 2, "neighboring reads reuse one bounded chunk after the metadata probe")
+    try check(first == video.subdata(in: 100..<120) && second == video.subdata(in: 120..<140) && cachedCount == 1, "metadata and neighboring reads share the first bounded range")
     cachedReader.cancel()
+    let shortTransport = StudioVideoFixtureTransport(video: Data([1, 2, 3]))
+    let shortReader = StudioVideoReader(api: StudioClient(environment: .test, transport: shortTransport), session: session, workspace: "ws-video", url: "/api/private-files/video", byteBudget: 4 * 1024 * 1024)
+    let shortRead = try await shortReader.read(offset: 1, length: 9)
+    let shortCount = await shortTransport.requests.count
+    try check(shortRead == Data([2, 3]) && shortCount == 1, "first range accepts an exact end-of-file truncation and reuses its bytes")
+    shortReader.cancel()
     let external = StudioVideoFixtureTransport(video: video)
     _ = try await StudioClient(environment: .test, transport: external).videoRange("https://cdn.example.invalid/video.mp4", session: session, workspace: "ws-video", range: 0..<1)
     let externalRequest = await external.requests[0]
@@ -112,7 +119,7 @@ private func makeStudioVideoFixture(_ file: URL) async throws -> Data {
     do { _ = try await budgetReader.read(offset: 0, length: 20); throw NativeTestFailure(description: "Poster budget exceeded") }
     catch StudioError.tooLarge { try check(true, "poster byte budget is enforced before issuing the oversized range") }
     let budgetRequests = await budgetTransport.requests.count
-    try check(budgetRequests == 1, "failed poster budget leaves only the one-byte metadata probe")
+    try check(budgetRequests == 0, "failed poster budget starts no range request")
     budgetReader.cancel()
     let playbackTransport = StudioVideoFixtureTransport(video: video)
     let playbackStream = StudioVideoStream(reader: StudioVideoReader(api: StudioClient(environment: .test, transport: playbackTransport), session: session, workspace: "ws-video", url: "/api/private-files/video", byteBudget: 32 * 1024 * 1024))

@@ -8,9 +8,11 @@ struct StudioVideoChunk {
     let data: Data
     let total: Int64
     let mime: String
-    static func totalSize(_ header: String, range: Range<Int64>) -> Int64? {
-        let prefix = "bytes \(range.lowerBound)-\(range.upperBound - 1)/"
-        guard header.hasPrefix(prefix), let total = Int64(header.dropFirst(prefix.count)), total >= range.upperBound else { return nil }
+    static func totalSize(_ header: String, range: Range<Int64>, allowShortEnd: Bool = false) -> Int64? {
+        guard let slash = header.lastIndex(of: "/"), let total = Int64(header[header.index(after: slash)...]),
+              total > range.lowerBound, allowShortEnd || total >= range.upperBound else { return nil }
+        let end = min(total, range.upperBound) - 1
+        guard header[..<slash] == "bytes \(range.lowerBound)-\(end)" else { return nil }
         return total
     }
 }
@@ -43,16 +45,20 @@ struct StudioVideoChunk {
         try Task.checkCancellation()
         guard !closed else { throw CancellationError() }
         if let info { return info }
-        let result = try await fetch(0..<1)
+        let result = try await fetch(0..<Self.chunkSize, allowShortEnd: true)
+        try Task.checkCancellation()
         guard !closed else { throw CancellationError() }
-        info = result
-        return result
+        let key = "0-\(result.data.count)" as NSString
+        cache.setObject(result.data as NSData, forKey: key, cost: result.data.count)
+        let metadata = StudioVideoChunk(data: Data(), total: result.total, mime: result.mime)
+        info = metadata
+        return metadata
     }
     func read(offset: Int64, length: Int) async throws -> Data {
         let info = try await metadata()
         guard offset >= 0, offset < info.total, length > 0 else { throw StudioError.invalidResponse }
         let start = offset / Self.chunkSize * Self.chunkSize
-        let end = min(info.total, start + Self.chunkSize)
+        let end = start + min(info.total - start, Self.chunkSize)
         let key = "\(start)-\(end)"
         let data: Data
         if let cached = cache.object(forKey: key as NSString) { data = cached as Data }
@@ -67,7 +73,7 @@ struct StudioVideoChunk {
         let local = Int(offset - start), count = min(length, data.count - local)
         return data.subdata(in: local..<(local + count))
     }
-    private func fetch(_ range: Range<Int64>) async throws -> StudioVideoChunk {
+    private func fetch(_ range: Range<Int64>, allowShortEnd: Bool = false) async throws -> StudioVideoChunk {
         guard !closed else { throw CancellationError() }
         if let localLoader {
             if !localResolved {
@@ -86,12 +92,14 @@ struct StudioVideoChunk {
             if let local = localFile {
                 let result = try await Task.detached(priority: .userInitiated) {
                     let total = Int64(try local.file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
-                    guard range.lowerBound >= 0, range.upperBound <= total else { throw StudioError.invalidResponse }
+                    guard range.lowerBound >= 0, range.lowerBound < total,
+                          allowShortEnd || range.upperBound <= total else { throw StudioError.invalidResponse }
+                    let count = Int(min(range.upperBound, total) - range.lowerBound)
                     let handle = try FileHandle(forReadingFrom: local.file)
                     defer { try? handle.close() }
                     try handle.seek(toOffset: UInt64(range.lowerBound))
-                    let data = try handle.read(upToCount: range.count) ?? Data()
-                    guard data.count == range.count else { throw StudioError.invalidResponse }
+                    let data = try handle.read(upToCount: count) ?? Data()
+                    guard data.count == count else { throw StudioError.invalidResponse }
                     return StudioVideoChunk(data: data, total: total, mime: StudioMediaFiles.mime(local))
                 }.value
                 try Task.checkCancellation()
@@ -99,13 +107,13 @@ struct StudioVideoChunk {
                 return result
             }
         }
-        let key = "\(range.lowerBound)-\(range.upperBound)"
+        let key = "\(range.lowerBound)-\(range.upperBound):\(allowShortEnd)"
         let result = try await pending.value(for: key) { [weak self] in
             guard let self, !self.closed else { throw CancellationError() }
             let count = Int64(range.count)
             guard count <= self.byteBudget - self.usedBytes else { throw StudioError.tooLarge }
             self.usedBytes += count
-            do { return try await self.api.videoRange(self.url, session: self.session, workspace: self.workspace, range: range) }
+            do { return try await self.api.videoRange(self.url, session: self.session, workspace: self.workspace, range: range, allowShortEnd: allowShortEnd) }
             catch { await self.onRemoteError?(error); throw error }
         }
         try Task.checkCancellation()
