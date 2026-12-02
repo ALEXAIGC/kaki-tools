@@ -55,10 +55,10 @@ private actor RememberedRunner: DreaminaRunning {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let api = RememberedConnectionTransport(), runner = RememberedRunner(), credentials = StudioMemoryCredentials()
-    let studio = StudioStore(directory: root, credentials: credentials, transport: api)
+    let studio = StudioStore(initialEnvironment: .test, directory: root, credentials: credentials, transport: api)
     await studio.login(email: "fixture@example.invalid", password: "synthetic", code: "")
     await studio.selectWorkspace("team")
-    let restarted = StudioStore(directory: root, credentials: credentials, transport: api)
+    let restarted = StudioStore(initialEnvironment: .test, directory: root, credentials: credentials, transport: api)
     await restarted.restoreSession()
     try check(restarted.user?.id == "remembered-user" && restarted.workspaceID == "team", "restart restores the verified Studio session and selected workspace")
     let binary = root.appendingPathComponent("dreamina"); try Data("fixture CLI".utf8).write(to: binary)

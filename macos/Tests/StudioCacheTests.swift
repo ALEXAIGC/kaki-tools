@@ -143,7 +143,7 @@ private actor CacheTransport: StudioTransport {
         CacheStep(path: mediaPath, method: "HEAD", status: 403, body: json(#"{"error":"forbidden"}"#)),
         CacheStep(path: "/api/auth/logout", method: "POST", status: 204)
     ])
-    let store = StudioStore(directory: dir, credentials: StudioMemoryCredentials(), transport: transport)
+    let store = StudioStore(initialEnvironment: .test, directory: dir, credentials: StudioMemoryCredentials(), transport: transport)
     await store.login(email: "cache@example.invalid", password: "fixture", code: "")
     let output = dir.appendingPathComponent("downloads")
     try FileManager.default.createDirectory(at: output, withIntermediateDirectories: false)
@@ -236,7 +236,7 @@ private actor CacheTransport: StudioTransport {
         CacheStep(path: path, method: "HEAD", headers: ["Content-Type":"video/mp4", "Content-Length":String(v2.count)]),
         CacheStep(path: path, method: "GET", headers: ["Content-Type":"video/mp4"], body: v2)
     ])
-    let store = StudioStore(directory: dir, credentials: StudioMemoryCredentials(), transport: transport)
+    let store = StudioStore(initialEnvironment: .test, directory: dir, credentials: StudioMemoryCredentials(), transport: transport)
     let downloads = dir.appendingPathComponent("downloads")
     try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: false)
     await store.login(email: "cache@example.invalid", password: "fixture", code: "")

@@ -34,7 +34,7 @@ import AVKit
                     password = ""; code = ""
                     Task { await studio.changeEnvironment(value) }
                 })) {
-                    ForEach(StudioEnvironment.allCases) { Text($0.label).tag($0) }
+                    ForEach(StudioEnvironment.allCases) { Text($0.label).tag($0).disabled($0 == .test) }
                 }.pickerStyle(.menu).labelsHidden().fixedSize().disabled(studio.busy).help("切换环境")
             }
             if let user = studio.user {

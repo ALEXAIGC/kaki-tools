@@ -91,7 +91,7 @@ private enum SettingsSection: String, CaseIterable, Identifiable {
         case .clipboard: clipboardPage
         case .shortcuts: shortcutsPage
         case .studio:
-            AccountConnectionsView(studio: controller.studio, classicCli: controller.classicCli, openLibrary: controller.showStudio)
+            AccountConnectionsView(studio: controller.studio, classicCli: controller.classicCli, codex: controller.codex, openLibrary: controller.showStudio)
         case .downloads: downloadsPage
         case .about: aboutPage
         }

@@ -236,7 +236,7 @@ private actor CreditLoopTransport: StudioTransport {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let api = CreditLoopTransport(), creditRunner = CreditMockRunner(), classicRunner = ClassicFixtureRunner()
-    let studio = StudioStore(directory: root, credentials: StudioMemoryCredentials(), transport: api)
+    let studio = StudioStore(initialEnvironment: .test, directory: root, credentials: StudioMemoryCredentials(), transport: api)
     await studio.login(email: "fixture@example.invalid", password: "synthetic", code: "")
     let binary = root.appendingPathComponent("dreamina"); try Data("synthetic executable".utf8).write(to: binary)
     let owner = studio.environment.baseURL.absoluteString + "|credit-user|personal"
@@ -263,7 +263,7 @@ private actor CreditLoopTransport: StudioTransport {
     defer { try? FileManager.default.removeItem(at: root) }
     let api = CreditLoopTransport(), classicRunner = ClassicFixtureRunner(), creditRunner = CreditMockRunner()
     await api.holdForCapability(conflict: conflict)
-    let studio = StudioStore(directory: root, credentials: StudioMemoryCredentials(), transport: api)
+    let studio = StudioStore(initialEnvironment: .test, directory: root, credentials: StudioMemoryCredentials(), transport: api)
     await studio.login(email: "fixture@example.invalid", password: "synthetic", code: "")
     let binary = root.appendingPathComponent("dreamina"); try Data("synthetic executable".utf8).write(to: binary)
     let owner = studio.environment.baseURL.absoluteString + "|credit-user|personal"

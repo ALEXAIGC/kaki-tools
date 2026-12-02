@@ -77,7 +77,7 @@ private actor CapabilityTransport: StudioTransport {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let transport = CapabilityTransport(), runner = ClassicFixtureRunner()
-    let studio = StudioStore(directory: root, credentials: StudioMemoryCredentials(), transport: transport)
+    let studio = StudioStore(initialEnvironment: .test, directory: root, credentials: StudioMemoryCredentials(), transport: transport)
     await studio.login(email: "fixture@example.invalid", password: "synthetic", code: "")
     let binary = root.appendingPathComponent("dreamina"); try Data("synthetic CLI".utf8).write(to: binary)
     let owner = studio.environment.baseURL.absoluteString + "|fixture-user|personal"
@@ -185,7 +185,7 @@ private actor CapabilityHashGate {
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: root) }
             let transport = CapabilityTransport(), runner = ClassicFixtureRunner(), gate = CapabilityHashGate()
-            let studio = StudioStore(directory: root, credentials: StudioMemoryCredentials(), transport: transport)
+            let studio = StudioStore(initialEnvironment: .test, directory: root, credentials: StudioMemoryCredentials(), transport: transport)
             await studio.login(email: "fixture@example.invalid", password: "synthetic", code: "")
             let binary = root.appendingPathComponent("dreamina"); try Data("hash-race CLI".utf8).write(to: binary)
             let owner = studio.environment.baseURL.absoluteString + "|fixture-user|personal"

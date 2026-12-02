@@ -76,8 +76,8 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
     defer { try? FileManager.default.removeItem(at: dir) }
     let credentials = StudioMemoryCredentials()
     let transport = StudioStubTransport([studioLoginStep(), StudioStubStep(path: "/api/workspaces", json: studioWorkspaceJSON), StudioStubStep(path: "/api/assets", json: studioPageJSON), StudioStubStep(path: "/api/assets", json: #"{"items":[{"id":"asset-a","url":"/api/private-files/private-a","kind":"image"},{"id":"asset-b","url":"/api/private-files/private-b","kind":"video"}],"total":2,"nextCursor":null}"#), StudioStubStep(path: "/api/assets", json: #"{"items":[],"total":0,"nextCursor":null}"#), StudioStubStep(path: "/api/auth/logout", status: 204, json: "")])
-    let store = StudioStore(directory: dir, credentials: credentials, transport: transport)
-    try check(store.environment == .test && store.user == nil, "first run defaults to isolated test environment and does not read credentials")
+    let store = StudioStore(initialEnvironment: .test, directory: dir, credentials: credentials, transport: transport)
+    try check(store.environment == .test && store.user == nil, "explicit historical fixture remains isolated and does not read credentials")
     await store.login(email: " A@EXAMPLE.INVALID ", password: "not-real-password", code: "")
     try check(store.user?.id == "user-a" && store.workspaceID == "ws-a" && store.assets.count == 1, "login loads identity, personal workspace and first asset page")
     try check(credentials.sessions[.test]?.value == "test-session-a" && credentials.sessions[.production] == nil, "session persistence is separated by environment")
@@ -108,7 +108,7 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
     let preference = dir.appendingPathComponent("studio-environment.json")
     if FileManager.default.fileExists(atPath: preference.path) { let text = try String(contentsOf: preference); try check(!text.contains("test-session"), "preference file never contains credentials") }
     let second = StudioStubTransport([StudioStubStep(path: "/api/auth/login", json: #"{"twoFactorRequired":true}"#), studioLoginStep(), StudioStubStep(path: "/api/workspaces", json: studioWorkspaceJSON), StudioStubStep(path: "/api/assets", json: studioPageJSON)])
-    let twoFactor = StudioStore(directory: dir, credentials: StudioMemoryCredentials(), transport: second)
+    let twoFactor = StudioStore(initialEnvironment: .test, directory: dir, credentials: StudioMemoryCredentials(), transport: second)
     await twoFactor.login(email: "a@example.invalid", password: "test", code: "")
     try check(twoFactor.twoFactorRequired && twoFactor.user == nil, "two-factor challenge does not mark account authenticated")
     await twoFactor.login(email: "a@example.invalid", password: "test", code: "123456")
@@ -118,16 +118,16 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
     try check(secondFields["code"] == "123456", "two-factor code is passed without storage")
     let savedCredentials = StudioMemoryCredentials(); savedCredentials.sessions[.test] = secret
     let expiredTransport = StudioStubTransport([StudioStubStep(path: "/api/me", status: 401, json: #"{"error":"token expired"}"#)])
-    let expiredStore = StudioStore(directory: dir, credentials: savedCredentials, transport: expiredTransport)
+    let expiredStore = StudioStore(initialEnvironment: .test, directory: dir, credentials: savedCredentials, transport: expiredTransport)
     await expiredStore.restoreSession()
     try check(expiredStore.user == nil && savedCredentials.sessions[.test] == nil && !expiredStore.message.isEmpty, "server-expired session is deleted and prompts login")
     let denied = StudioStubTransport([studioLoginStep(), StudioStubStep(path: "/api/workspaces", status: 403, json: #"{"error":"forbidden"}"#)])
-    let deniedStore = StudioStore(directory: dir, credentials: StudioMemoryCredentials(), transport: denied)
+    let deniedStore = StudioStore(initialEnvironment: .test, directory: dir, credentials: StudioMemoryCredentials(), transport: denied)
     await deniedStore.login(email: "a@example.invalid", password: "test", code: "")
     try check(deniedStore.user != nil && deniedStore.workspaces.isEmpty && deniedStore.assets.isEmpty && !deniedStore.message.isEmpty, "product permission denial cannot leak assets or masquerade as bad credentials")
     let lateCredentials = StudioMemoryCredentials()
     let late = StudioStubTransport([studioLoginStep(delay: 120_000_000)])
-    let lateStore = StudioStore(directory: dir, credentials: lateCredentials, transport: late)
+    let lateStore = StudioStore(initialEnvironment: .test, directory: dir, credentials: lateCredentials, transport: late)
     let loginTask = Task { await lateStore.login(email: "a@example.invalid", password: "test", code: "") }
     try await Task.sleep(nanoseconds: 20_000_000)
     await lateStore.logout(); await loginTask.value
@@ -137,14 +137,14 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
     // Isolate this delayed restore from the preceding explicit logout tombstone.
     let switchingDirectory = dir.appendingPathComponent("switching")
     try FileManager.default.createDirectory(at: switchingDirectory, withIntermediateDirectories: true)
-    let switchingStore = StudioStore(directory: switchingDirectory, credentials: accountCredentials, transport: switching)
+    let switchingStore = StudioStore(initialEnvironment: .test, directory: switchingDirectory, credentials: accountCredentials, transport: switching)
     let restoreTask = Task { await switchingStore.restoreSession() }
     try await Task.sleep(nanoseconds: 20_000_000)
     await switchingStore.changeEnvironment(.production); await restoreTask.value
     let switchingRequests = await switching.requests
     try check(switchingRequests.count == 1, "isolated restore actually starts before environment switch")
     try check(switchingStore.environment == .production && switchingStore.user == nil && switchingStore.assets.isEmpty, "late test identity cannot populate production state")
-    try check(StudioStore(directory: switchingDirectory, credentials: StudioMemoryCredentials(), transport: StudioStubTransport([])).environment == .production, "environment choice persists without credentials")
+    try check(StudioStore(initialEnvironment: .test, directory: switchingDirectory, credentials: StudioMemoryCredentials(), transport: StudioStubTransport([])).environment == .production, "environment choice persists without credentials")
     try await runStudioMediaTests(directory: dir)
     try await runStudioSyncTests(directory: dir)
     try await runStudioVideoStoreTests(directory: dir)
@@ -207,12 +207,12 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
     let videoPage = #"{"items":[{"id":"video-a","url":"/api/private-files/video-a","kind":"video","name":"视频"}],"total":1,"nextCursor":null}"#
     let denied = StudioStubTransport([studioLoginStep(), StudioStubStep(path: "/api/workspaces", json: studioWorkspaceJSON), StudioStubStep(path: "/api/assets", json: videoPage), StudioStubStep(path: "/api/private-files/video-a", status: 401, json: #"{"error":"expired"}"#)])
     let credentials = StudioMemoryCredentials()
-    let deniedStore = StudioStore(directory: directory, credentials: credentials, transport: denied)
+    let deniedStore = StudioStore(initialEnvironment: .test, directory: directory, credentials: credentials, transport: denied)
     await deniedStore.login(email: "a@example.invalid", password: "test", code: "")
     let deniedPoster = await deniedStore.thumbnail(deniedStore.assets[0])
     try check(deniedPoster == nil && deniedStore.user == nil && credentials.sessions[.test] == nil, "one-byte video probe preserves 401 handling and removes expired credentials")
     let late = StudioStubTransport([studioLoginStep(), StudioStubStep(path: "/api/workspaces", json: studioWorkspaceJSON), StudioStubStep(path: "/api/assets", json: videoPage), StudioStubStep(path: "/api/private-files/video-a", status: 206, headers: ["Content-Type":"video/mp4", "Content-Range":"bytes 0-0/100"], json: "x", delay: 120_000_000), StudioStubStep(path: "/api/jobs", json: "[]")])
-    let store = StudioStore(directory: directory, credentials: StudioMemoryCredentials(), transport: late)
+    let store = StudioStore(initialEnvironment: .test, directory: directory, credentials: StudioMemoryCredentials(), transport: late)
     await store.login(email: "a@example.invalid", password: "test", code: "")
     let stream = try store.videoStream(store.assets[0])
     let request = Task { try await stream.reader.metadata() }
@@ -243,7 +243,7 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
         StudioStubStep(path: "/api/assets", json: empty, delay: 120_000_000),
         StudioStubStep(path: "/api/assets", json: try page(["searched"], total: 1))
     ])
-    let store = StudioStore(directory: directory, credentials: StudioMemoryCredentials(), transport: sync)
+    let store = StudioStore(initialEnvironment: .test, directory: directory, credentials: StudioMemoryCredentials(), transport: sync)
     await store.login(email: "a@example.invalid", password: "test", code: "")
     await store.refresh(more: true)
     await store.refresh(background: true)
@@ -278,7 +278,7 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
         StudioStubStep(path: "/api/assets", json: try page(["saved"], total: 1)),
         StudioStubStep(path: "/api/jobs", status: 401, json: #"{"error":"expired"}"#)
     ])
-    let recentStore = StudioStore(directory: directory, credentials: StudioMemoryCredentials(), transport: recent)
+    let recentStore = StudioStore(initialEnvironment: .test, directory: directory, credentials: StudioMemoryCredentials(), transport: recent)
     await recentStore.login(email: "a@example.invalid", password: "test", code: "")
     await recentStore.selectSource(.recent)
     try check(recentStore.assets.map(\.id) == ["job:image-job", "job:video-job"] && recentStore.nextCursor == nil, "unregistered completed image/video outputs appear without saving them as library assets")
@@ -313,7 +313,7 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
     let changedThumbnail = StudioStubStep(path: "/api/private-files/new-thumb", headers: ["Content-Type": "image/jpeg"], json: "", bytes: jpeg)
     let transport = StudioStubTransport([studioLoginStep(), StudioStubStep(path: "/api/workspaces", json: studioWorkspaceJSON), StudioStubStep(path: "/api/assets", json: studioPageJSON), imageStep, imageStep, imageStep,
         StudioStubStep(path: "/api/assets", json: #"{"items":[{"id":"asset-a","url":"/api/private-files/private-a","thumbUrl":"/api/private-files/new-thumb","kind":"image","name":"updated"}],"total":1,"nextCursor":null}"#), changedThumbnail])
-    let store = StudioStore(directory: directory, credentials: StudioMemoryCredentials(), transport: transport)
+    let store = StudioStore(initialEnvironment: .test, directory: directory, credentials: StudioMemoryCredentials(), transport: transport)
     await store.login(email: "a@example.invalid", password: "test", code: "")
     let asset = store.assets[0]
     var copied: Data?
@@ -344,7 +344,7 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
     let afterChange = await transport.requests
     try check(changed != nil && afterChange.last?.url?.path == "/api/private-files/new-thumb", "changed thumbnail URL for the same asset id invalidates the preview cache")
     let late = StudioStubTransport([studioLoginStep(), StudioStubStep(path: "/api/workspaces", json: studioWorkspaceJSON), StudioStubStep(path: "/api/assets", json: studioPageJSON), StudioStubStep(path: "/api/private-files/private-a", json: "", delay: 120_000_000, bytes: jpeg), StudioStubStep(path: "/api/auth/logout", status: 204, json: "")])
-    let lateStore = StudioStore(directory: directory, credentials: StudioMemoryCredentials(), transport: late)
+    let lateStore = StudioStore(initialEnvironment: .test, directory: directory, credentials: StudioMemoryCredentials(), transport: late)
     await lateStore.login(email: "a@example.invalid", password: "test", code: "")
     var leakedCopy = false
     lateStore.copyImage(lateStore.assets[0]) { _ in leakedCopy = true; return true }
@@ -403,7 +403,7 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
         StudioStubStep(path: "/api/private-files/video-b", status: 500, json: "{}"),
         StudioStubStep(path: "/api/private-files/audio-c", headers: ["Content-Type":"audio/mpeg", "ETag":"audio-v1"], json: "", bytes: audio), videoStep
     ])
-    let store = StudioStore(directory: dir, credentials: StudioMemoryCredentials(), transport: transport)
+    let store = StudioStore(initialEnvironment: .test, directory: dir, credentials: StudioMemoryCredentials(), transport: transport)
     await store.login(email: "a@example.invalid", password: "test", code: "")
     let board = NSPasteboard(name: .init("kaki-material-export-" + UUID().uuidString))
     defer { board.releaseGlobally() }
@@ -452,7 +452,7 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
         studioLoginStep(), StudioStubStep(path: "/api/workspaces", json: studioWorkspaceJSON), StudioStubStep(path: "/api/assets", json: page), videoStep,
         StudioStubStep(path: "/api/private-files/video-b", headers: ["Content-Type":"video/mp4"], json: "", delay: 500_000_000, bytes: video)
     ])
-    let cancelled = StudioStore(directory: dir, credentials: StudioMemoryCredentials(), transport: cancelTransport)
+    let cancelled = StudioStore(initialEnvironment: .test, directory: dir, credentials: StudioMemoryCredentials(), transport: cancelTransport)
     await cancelled.login(email: "a@example.invalid", password: "test", code: "")
     let partialOutput = dir.appendingPathComponent("partial")
     try fm.createDirectory(at: partialOutput, withIntermediateDirectories: false)
@@ -472,7 +472,7 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
         StudioStubStep(path: "/api/private-files/video-a", headers: ["Content-Type":"video/mp4"], json: "", delay: 120_000_000, bytes: video),
         StudioStubStep(path: "/api/auth/logout", status: 204, json: "")
     ])
-    let late = StudioStore(directory: dir, credentials: StudioMemoryCredentials(), transport: lateTransport)
+    let late = StudioStore(initialEnvironment: .test, directory: dir, credentials: StudioMemoryCredentials(), transport: lateTransport)
     await late.login(email: "a@example.invalid", password: "test", code: "")
     let emptyOutput = dir.appendingPathComponent("cancelled")
     try fm.createDirectory(at: emptyOutput, withIntermediateDirectories: false)
@@ -503,7 +503,7 @@ private func studioLoginStep(delay: UInt64 = 0) -> StudioStubStep {
     let savedTest = try restarted.read(environment: .test), missingProduction = try restarted.read(environment: .production)
     try check(savedTest?.value == session.value && missingProduction == nil, "restarted credential store restores only the matching environment")
     let transport = StudioStubTransport([StudioStubStep(path: "/api/me", json: studioUserJSON), StudioStubStep(path: "/api/workspaces", json: "[]")])
-    let appStore = StudioStore(directory: root, transport: transport)
+    let appStore = StudioStore(initialEnvironment: .test, directory: root, transport: transport)
     await appStore.restoreSession()
     try check(appStore.user?.id == "user-a", "default local credentials restore identity only after server verification")
     let requests = await transport.requests

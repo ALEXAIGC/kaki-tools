@@ -73,7 +73,7 @@ private struct BrokenInspectionRunner:DreaminaRunning {
         catch is CancellationError {try check(failure == 1,"cancelled inspection remains cancelled, not upgrade")}
         catch DreaminaError.failed {try check(failure == 2,"process failure remains process failure, not upgrade")}
     }
-    let studio=StudioStore(directory:root.appendingPathComponent("studio"),credentials:StudioMemoryCredentials())
+    let studio=StudioStore(initialEnvironment: .test, directory:root.appendingPathComponent("studio"),credentials:StudioMemoryCredentials())
     var opens=0
     let connection=ClassicCliConnection(studio:studio,directory:root,enabled:true,locator:{binary},inspector:{try await inspector.inspect($0)},runnerFactory:{_ in runner},detectionTimeout:0.1,loginTimeout:0.25,pollInterval:20_000_000,openAuthorization:{_ in opens += 1;return true})
     await inspector.configure(hang:true)
@@ -90,7 +90,7 @@ private struct BrokenInspectionRunner:DreaminaRunning {
     try check(connection.targetDescription.contains("测试站 · test.kakiai.xin") && connection.targetDescription.contains("未选择工作区"), "unassociated CLI names the exact current site and workspace")
     await studio.changeEnvironment(.production)
     connection.identityChanged()
-    try check(connection.targetDescription.contains("正式站 · kakiai.xin") && !connection.targetDescription.contains("test.kakiai.xin"), "production target never displays the old test origin")
+    try check(connection.targetDescription.contains("正式站 · kakitv.com") && !connection.targetDescription.contains("test.kakiai.xin"), "production target never displays the old test origin")
     await inspector.configure(hang:false)
     connection.detect();try await until {!connection.busy}
     try check(connection.status == "已安装 · 请登录即梦" && connection.loginChecked && !connection.loggedIn,"real not logged in outcome without swallowing network errors")

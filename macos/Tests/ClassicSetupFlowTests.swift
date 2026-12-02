@@ -62,7 +62,7 @@ private actor SetupTransport: StudioTransport {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("kaki-setup-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         api = SetupTransport(); runner = SetupRunner(authenticated: authenticated)
-        studio = StudioStore(directory: root, credentials: StudioMemoryCredentials(), transport: api)
+        studio = StudioStore(initialEnvironment: .test, directory: root, credentials: StudioMemoryCredentials(), transport: api)
         if studioLoggedIn { await studio.login(email: "fixture@example.invalid", password: "synthetic", code: "") }
         binary = root.appendingPathComponent("dreamina"); try Data("isolated setup binary".utf8).write(to: binary)
         let executable = binary, cliRunner = runner

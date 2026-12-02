@@ -6,9 +6,11 @@ import Darwin
 enum StudioEnvironment: String, CaseIterable, Identifiable {
     case test, production
     var id: String { rawValue }
-    var label: String { self == .test ? "测试环境" : "正式环境" }
+    var label: String { self == .test ? "旧测试环境（已停用）" : "正式环境" }
     var siteLabel: String { self == .test ? "测试站" : "正式站" }
-    var baseURL: URL { URL(string: self == .test ? "https://test.kakiai.xin" : "https://kakiai.xin")! }
+    // Retain the old test origin only for isolated state and synthetic fixtures.
+    // The real transport rejects it before starting a network request.
+    var baseURL: URL { URL(string: self == .test ? "https://test.kakiai.xin" : "https://kakitv.com")! }
 }
 struct StudioUser: Codable, Equatable {
     let id: String
@@ -72,7 +74,7 @@ struct StudioSession: Codable {
     var valid: Bool { expiresAt > Date() && !value.isEmpty && !value.contains("\n") && !value.contains("\r") && !value.contains(";") }
 }
 enum StudioError: Error, LocalizedError {
-    case mediaHTTP(Int), http(Int, String), invalidResponse, invalidURL, tooLarge, credentials(OSStatus), missingSession, previewUnavailable
+    case mediaHTTP(Int), http(Int, String), invalidResponse, invalidURL, tooLarge, credentials(OSStatus), missingSession, previewUnavailable, retiredEnvironment
     var errorDescription: String? {
         switch self {
         case .http(let status, let code):
@@ -94,6 +96,7 @@ enum StudioError: Error, LocalizedError {
         case .credentials: return "无法读取或保存本地登录状态，请检查应用数据目录权限。"
         case .missingSession: return "请先登录 Studio 账号。"
         case .previewUnavailable: return "此视频暂时无法预览，可下载后播放。"
+        case .retiredEnvironment: return "旧测试环境已停用，请使用 kakitv.com 正式站。"
         }
     }
 }
@@ -214,6 +217,8 @@ final class StudioURLTransport: StudioTransport {
         session = URLSession(configuration: config, delegate: StudioRedirectGuard(), delegateQueue: nil)
     }
     func perform(_ request: URLRequest, maximumBytes: Int64) async throws -> StudioHTTPFile {
+        guard request.url?.host?.lowercased() != StudioEnvironment.test.baseURL.host,
+              request.url?.host?.lowercased() != "media-studio-test.kakiai.xin" else { throw StudioError.retiredEnvironment }
         if request.httpMethod == "HEAD" {
             let (data, response) = try await session.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw StudioError.invalidResponse }
@@ -331,13 +336,24 @@ struct StudioClient {
     func logout(_ session: StudioSession) async throws { _ = try await json(request(path: "api/auth/logout", method: "POST", session: session)) }
     func mediaRequest(_ raw: String, session: StudioSession, workspace: String) throws -> URLRequest {
         guard session.valid else { throw StudioError.missingSession }
-        guard let url = URL(string: raw, relativeTo: environment.baseURL)?.absoluteURL, url.scheme == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443, let host = url.host else { throw StudioError.invalidURL }
+        guard var url = URL(string: raw, relativeTo: environment.baseURL)?.absoluteURL, url.scheme == "https", url.user == nil, url.password == nil, url.port == nil || url.port == 443, let sourceHost = url.host else { throw StudioError.invalidURL }
+        // Rebase only known historical production media routes. Arbitrary CDN
+        // addresses remain unchanged and never receive Studio credentials.
+        if ["kakiai.xin", "www.kakiai.xin"].contains(sourceHost.lowercased()) {
+            guard environment == .production, !raw.hasPrefix("//"),
+                  Self.isMediaPath(url),
+                  var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { throw StudioError.invalidURL }
+            components.host = StudioEnvironment.production.baseURL.host
+            guard let canonical = components.url else { throw StudioError.invalidURL }
+            url = canonical
+        }
+        guard let host = url.host?.lowercased() else { throw StudioError.invalidURL }
         // Test and production identities/objects must never be mixed.
         let other = environment == .test ? StudioEnvironment.production : .test
         guard host != other.baseURL.host, host != (environment == .test ? "media-studio.kakiai.xin" : "media-studio-test.kakiai.xin") else { throw StudioError.invalidURL }
         var request = URLRequest(url: url)
         if host == environment.baseURL.host {
-            guard url.path.hasPrefix("/api/private-files/") || url.path.hasPrefix("/api/files/") else { throw StudioError.invalidURL }
+            guard Self.isMediaPath(url) else { throw StudioError.invalidURL }
             request.setValue("kaki_session=" + session.value, forHTTPHeaderField: "Cookie")
             request.setValue(workspace, forHTTPHeaderField: "X-Workspace-Id")
         } else {
@@ -345,6 +361,14 @@ struct StudioClient {
             guard !host.contains(":"), host != "localhost", !host.hasSuffix(".local"), host.range(of: "^[0-9.]+$", options: .regularExpression) == nil else { throw StudioError.invalidURL }
         }
         return request
+    }
+    private static func isMediaPath(_ url: URL) -> Bool {
+        guard let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath.removingPercentEncoding,
+              path.hasPrefix("/api/private-files/") || path.hasPrefix("/api/files/"),
+              !path.contains("\\"), !path.contains(where: { $0.isNewline || $0 == "\0" }),
+              !path.split(separator: "/").contains(where: { $0 == "." || $0 == ".." }),
+              path.range(of: "%2e|%2f|%5c|%00", options: [.regularExpression, .caseInsensitive]) == nil else { return false }
+        return true
     }
     func media(_ raw: String, session: StudioSession, workspace: String, maximumBytes: Int64, method: String = "GET") async throws -> StudioHTTPFile {
         var request = try mediaRequest(raw, session: session, workspace: workspace); request.httpMethod = method

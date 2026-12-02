@@ -1,8 +1,12 @@
 # Kaki Tools
 
-原生 macOS 效率工具，使用 Swift、AppKit 和 SwiftUI。最低 macOS 13；当前源码版本 1.5.19。默认应用不包含 Electron、Node.js、WebView、Qt 或第三方 Swift 包。剪贴板普通历史最多100条，固定与收藏独立保留；窗口调整和区域截图使用系统接口。Studio 账号与素材库复用现有用户身份和工作区权限，支持搜索、多选复制引用、单项复制真实素材及批量下载。
+Codex 画布生图接入的使用方法与配套 Studio 前端要求见 [Codex 集成说明](macos/CODEX-INTEGRATION.md)。
 
-安装包见 [最新发布](https://github.com/ALEXAIGC/kaki-tools/releases/latest)。当前发布为 Apple Silicon、macOS 13 或更高版本。
+Studio 正式地址为 `https://kakitv.com`，新安装默认正式站。旧测试入口已停用，测试登录状态和设备关联继续独立保存。
+
+原生 macOS 效率工具，使用 Swift、AppKit 和 SwiftUI。最低 macOS 13；当前源码版本 1.5.20。默认应用不包含 Electron、Node.js、WebView、Qt 或第三方 Swift 包。剪贴板普通历史最多100条，固定与收藏独立保留；窗口调整和区域截图使用系统接口。Studio 账号与素材库复用现有用户身份和工作区权限，支持搜索、多选复制引用、单项复制真实素材及批量下载。
+
+安装包见 [最新发布](https://github.com/ALEXAIGC/kaki-tools/releases/latest)。请选择与你的 Mac 芯片对应的 arm64（M 系列）或 x86_64（Intel）安装包，系统要求为 macOS 13 或更高版本。
 
 ## 开发与构建
 

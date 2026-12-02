@@ -1,6 +1,6 @@
 # Kaki Tools 原生 macOS
 
-Swift + AppKit + SwiftUI，最低 macOS 13；当前版本1.5.1。默认应用不携带 Electron、Node.js、WebView、Qt、第三方 Swift 包或常驻辅助进程。当前 main 仅维护原生源码，旧实现可从 Git 历史查阅；已有本地 `legacy/` 归档不参与构建或提交。
+Swift + AppKit + SwiftUI，最低 macOS 13；当前版本 1.5.20。默认应用不携带 Electron、Node.js、WebView、Qt、第三方 Swift 包或常驻辅助进程。当前 main 仅维护原生源码，旧实现可从 Git 历史查阅；已有本地 `legacy/` 归档不参与构建或提交。
 
 ## 使用
 

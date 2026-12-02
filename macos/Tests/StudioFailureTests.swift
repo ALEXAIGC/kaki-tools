@@ -89,7 +89,7 @@ private actor FailureTransport: StudioTransport {
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
     let transport = FailureTransport(), credentials = FailureCredentials()
-    let store = StudioStore(directory: root, credentials: credentials, transport: transport)
+    let store = StudioStore(initialEnvironment: .test, directory: root, credentials: credentials, transport: transport)
     await store.login(email: "fixture@example.invalid", password: "fixture", code: "")
     _ = await store.thumbnail(store.assets[0])
     try check(store.user != nil && credentials.values[.test] != nil, "external thumbnail 401 preserves Studio identity and credentials")
@@ -123,7 +123,7 @@ private actor FailureTransport: StudioTransport {
     try check(store.logoutCleanupPending, "failed deletion retains an available cleanup action")
     await store.retrySession()
     try check(store.user == nil, "retry does not restore explicitly logged out session after keychain and server failures")
-    let restarted = StudioStore(directory: root, credentials: credentials, transport: transport)
+    let restarted = StudioStore(initialEnvironment: .test, directory: root, credentials: credentials, transport: transport)
     await restarted.restoreSession()
     try check(restarted.user == nil, "restart does not restore explicitly logged out credentials")
     try check(restarted.logoutCleanupPending, "restart retains pending cleanup action")
@@ -137,7 +137,7 @@ private actor FailureTransport: StudioTransport {
     try check(restarted.user == nil, "environment switch keeps explicit logout suppression")
     await restarted.login(email: "fixture@example.invalid", password: "fixture", code: "")
     try check(restarted.user != nil, "explicit new login clears logout suppression")
-    let relogged = StudioStore(directory: root, credentials: credentials, transport: transport)
+    let relogged = StudioStore(initialEnvironment: .test, directory: root, credentials: credentials, transport: transport)
     await relogged.restoreSession()
     try check(relogged.user != nil, "successful explicit login restores after restart")
     await transport.configure()
@@ -186,7 +186,7 @@ private actor FailureTransport: StudioTransport {
     try check(relogged.user == nil && relogged.logoutCleanupPending, "expired identity stays suppressed when keychain cleanup fails")
     let blockedRoot = root.appendingPathComponent("unwritable-marker")
     try FileManager.default.createDirectory(at: blockedRoot, withIntermediateDirectories: true)
-    let blocked = StudioStore(directory: blockedRoot, credentials: StudioMemoryCredentials(), transport: transport)
+    let blocked = StudioStore(initialEnvironment: .test, directory: blockedRoot, credentials: StudioMemoryCredentials(), transport: transport)
     await blocked.login(email: "fixture@example.invalid", password: "fixture", code: "")
     try FileManager.default.createDirectory(at: blockedRoot.appendingPathComponent("studio-logout-test"), withIntermediateDirectories: true)
     await blocked.logout()
@@ -206,7 +206,7 @@ private actor FailureTransport: StudioTransport {
                     let transport = FailureTransport()
                     await transport.configure()
                     if privateAsset { await transport.usePrivateAssets() }
-                    let store = StudioStore(directory: dir, credentials: StudioMemoryCredentials(), transport: transport)
+                    let store = StudioStore(initialEnvironment: .test, directory: dir, credentials: StudioMemoryCredentials(), transport: transport)
                     await store.login(email: "fixture@example.invalid", password: "fixture", code: "")
                     let asset = store.assets[0]
                     store.download(asset, destination: dir.appendingPathComponent("seed.mp4"))
@@ -252,7 +252,7 @@ private actor FailureTransport: StudioTransport {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let transport = FailureTransport()
         await transport.configure()
-        let store = StudioStore(directory: dir, credentials: StudioMemoryCredentials(), transport: transport)
+        let store = StudioStore(initialEnvironment: .test, directory: dir, credentials: StudioMemoryCredentials(), transport: transport)
         await store.login(email: "fixture@example.invalid", password: "fixture", code: "")
         let asset = store.assets[0]
         store.download(asset, destination: dir.appendingPathComponent("seed.mp4"))
@@ -295,7 +295,7 @@ private actor FailureTransport: StudioTransport {
             let transport = FailureTransport()
             await transport.configure()
             if method == "GET" { await transport.setKind("image") }
-            let store = StudioStore(directory: dir, credentials: StudioMemoryCredentials(), transport: transport)
+            let store = StudioStore(initialEnvironment: .test, directory: dir, credentials: StudioMemoryCredentials(), transport: transport)
             await store.login(email: "fixture@example.invalid", password: "fixture", code: "")
             let asset = store.assets[0], sessionRevision = store.sessionRevision
             store.download(asset, destination: dir.appendingPathComponent("seed.mp4"))

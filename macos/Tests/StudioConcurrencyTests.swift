@@ -95,7 +95,7 @@ private actor MediaConcurrencyTransport: StudioTransport {
     let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     let png = bitmap.representation(using: .png, properties: [:])!
     let transport = MediaConcurrencyTransport(png: png)
-    let store = StudioStore(directory: directory, credentials: StudioMemoryCredentials(), transport: transport)
+    let store = StudioStore(initialEnvironment: .test, directory: directory, credentials: StudioMemoryCredentials(), transport: transport)
     await store.login(email: "fixture@example.invalid", password: "fixture", code: "")
     let first = store.assets[0]
     let joined = (0..<16).map { _ in Task { await store.thumbnail(first) != nil } }
@@ -164,7 +164,7 @@ private actor MediaConcurrencyTransport: StudioTransport {
     let transport = MediaConcurrencyTransport(png: png)
     let gate = MediaFixtureGate()
     var decodingBad = false
-    let store = StudioStore(directory: root, credentials: StudioMemoryCredentials(), transport: transport, cache: cache, thumbnailDecoder: { file in
+    let store = StudioStore(initialEnvironment: .test, directory: root, credentials: StudioMemoryCredentials(), transport: transport, cache: cache, thumbnailDecoder: { file in
         let data = try? Data(contentsOf: file)
         if data == Data("bad-preview".utf8) {
             decodingBad = true; try? await gate.wait(); return nil

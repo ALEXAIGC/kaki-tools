@@ -81,7 +81,7 @@ private actor ClassicLifecycleTransport: StudioTransport {
     init() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("kaki-lifecycle-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        studio = StudioStore(directory: root, credentials: StudioMemoryCredentials(), transport: api)
+        studio = StudioStore(initialEnvironment: .test, directory: root, credentials: StudioMemoryCredentials(), transport: api)
         await studio.login(email: "fixture@example.invalid", password: "synthetic", code: "")
         binary = root.appendingPathComponent("dreamina"); try Data("lifecycle fixture CLI".utf8).write(to: binary)
     }

@@ -41,6 +41,7 @@ struct NativeQAProfile {
     let log: NativeLog
     let studio: StudioStore
     let classicCli: ClassicCliConnection
+    let codex: CodexConnection
     let testMode: Bool
     let qaProfile: NativeQAProfile?
     @Published var query = "" {
@@ -125,8 +126,9 @@ struct NativeQAProfile {
         store = HistoryStore(directory: directory, limit: 100, deferredLoading: !testMode)
         clipboard = ClipboardService(store: store, pasteboard: testMode ? NSPasteboard(name: NSPasteboard.Name("kaki-native-test-" + UUID().uuidString)) : .general)
         log = NativeLog(directory: directory)
-        studio = StudioStore(directory: directory, credentials: testMode ? StudioMemoryCredentials() : StudioLocalCredentials(directory: directory, namespace: qaProfile?.sessionNamespace ?? StudioLocalCredentials.defaultNamespace), transport: studioTransport, cacheLimitMB: settings.studioCacheLimitMB, cacheDays: settings.studioCacheDays, cacheFolder: qaProfile == nil ? settings.studioCacheFolder : "", cacheVolumeUUID: qaProfile == nil ? settings.studioCacheVolumeUUID : "")
+        studio = StudioStore(initialEnvironment: testMode ? .test : .production, directory: directory, credentials: testMode ? StudioMemoryCredentials() : StudioLocalCredentials(directory: directory, namespace: qaProfile?.sessionNamespace ?? StudioLocalCredentials.defaultNamespace), transport: studioTransport, cacheLimitMB: settings.studioCacheLimitMB, cacheDays: settings.studioCacheDays, cacheFolder: qaProfile == nil ? settings.studioCacheFolder : "", cacheVolumeUUID: qaProfile == nil ? settings.studioCacheVolumeUUID : "")
         classicCli = ClassicCliConnection(studio: studio, directory: directory, enabled: !testMode)
+        codex = CodexConnection(studio: studio, allowed: !testMode)
         super.init()
         store.onError = { [weak self] text in self?.report(text) }
         windows.onError = { [weak self] text in self?.report(text) }
@@ -136,6 +138,7 @@ struct NativeQAProfile {
         }.store(in: &subscriptions)
         studio.$user.combineLatest(studio.$environment, studio.$workspaceID).map { user, environment, workspace in environment.rawValue + "|" + (user?.id ?? "") + "|" + workspace }.removeDuplicates().dropFirst().sink { [weak self] _ in
             self?.classicCli.identityChanged()
+            self?.codex.identityChanged()
             self?.classicCli.restoreRememberedConnection()
         }.store(in: &subscriptions)
         settings.$appearance.removeDuplicates().sink { [weak self] value in
@@ -1063,6 +1066,7 @@ struct NativeQAProfile {
         imageActivation?.cancel(); imageActivation = nil
         studio.shutdown()
         classicCli.shutdown()
+        codex.shutdown()
         clipboard.stop(); hotkeys.unregisterAll(); windows.cancel()
         screenshotGeneration += 1; screenshotRunner?.cancel(); screenshotBusy = false
         if let monitor = eventMonitor { NSEvent.removeMonitor(monitor) }

@@ -4,7 +4,7 @@ import Combine
 import ImageIO
 
 @MainActor final class StudioStore: ObservableObject {
-    @Published private(set) var environment: StudioEnvironment = .test
+    @Published private(set) var environment: StudioEnvironment = .production
     @Published private(set) var user: StudioUser?
     @Published private(set) var workspaces: [StudioWorkspace] = []
     @Published private(set) var workspaceID = ""
@@ -48,6 +48,7 @@ import ImageIO
     private let credentials: StudioCredentialStore
     private let transport: StudioTransport
     private let preference: URL
+    private let allowsRetiredTestFixture: Bool
     private let clipboardDirectory: URL
     private var preferredWorkspaces: [String: String] = [:]
     var mediaBusy: Bool { !mediaTasks.isEmpty }
@@ -63,7 +64,10 @@ import ImageIO
     private var videoStreams: [UUID: StudioVideoStream] = [:]
     private var posterSlots = Set<UUID>()
     private var failedPosters: [NSString: Date] = [:]
-    init(directory: URL, credentials: StudioCredentialStore? = nil, transport: StudioTransport = StudioURLTransport(), cacheLimitMB: Int = 1024, cacheDays: Int = 7, cacheFolder: String = "", cacheVolumeUUID: String = "", cache: StudioDiskCache? = nil, thumbnailDecoder: ((URL) async -> Data?)? = nil) {
+    init(initialEnvironment: StudioEnvironment = .production, directory: URL, credentials: StudioCredentialStore? = nil, transport: StudioTransport = StudioURLTransport(), cacheLimitMB: Int = 1024, cacheDays: Int = 7, cacheFolder: String = "", cacheVolumeUUID: String = "", cache: StudioDiskCache? = nil, thumbnailDecoder: ((URL) async -> Data?)? = nil) {
+        // Test fixtures explicitly opt into the historical environment; the
+        // real transport still prevents all access to retired test endpoints.
+        allowsRetiredTestFixture = initialEnvironment == .test
         decodeThumbnail = thumbnailDecoder ?? Self.thumbnailPNG
         defaultCacheDirectory = directory.appendingPathComponent("studio-cache", isDirectory: true)
         let cacheDirectory = cacheFolder.isEmpty ? defaultCacheDirectory : URL(fileURLWithPath: cacheFolder, isDirectory: true).appendingPathComponent("Kaki Tools Cache", isDirectory: true)
@@ -72,7 +76,17 @@ import ImageIO
         self.credentials = credentials ?? StudioLocalCredentials(directory: directory); self.transport = transport
         clipboardDirectory = directory.appendingPathComponent("studio-clipboard", isDirectory: true)
         preference = directory.appendingPathComponent("studio-environment.json")
-        if let data = try? Data(contentsOf: preference), let value = try? JSONDecoder().decode(String.self, from: data), let environment = StudioEnvironment(rawValue: value) { self.environment = environment }
+        environment = initialEnvironment
+        if let data = try? Data(contentsOf: preference), let value = try? JSONDecoder().decode(String.self, from: data), let environment = StudioEnvironment(rawValue: value) {
+            if environment == .test && !allowsRetiredTestFixture {
+                self.environment = .production
+                message = "旧测试环境已停用，已切换至 kakitv.com。"
+                // Change only the preference. Test credentials, workspaces,
+                // device associations and caches remain isolated.
+                try? JSONEncoder().encode(StudioEnvironment.production.rawValue).write(to: preference, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: preference.path)
+            } else { self.environment = environment }
+        }
         let workspaceFile = directory.appendingPathComponent("studio-workspaces.json")
         if let bytes = try? workspaceFile.resourceValues(forKeys: [.fileSizeKey]).fileSize, bytes <= 65536,
            let data = try? Data(contentsOf: workspaceFile), let values = try? JSONDecoder().decode([String: String].self, from: data) {
@@ -120,6 +134,7 @@ import ImageIO
         loadedQuery = nil; lastSyncedAt = nil; syncNote = ""
     }
     func changeEnvironment(_ value: StudioEnvironment) async {
+        guard value != .test || allowsRetiredTestFixture else { message = StudioError.retiredEnvironment.localizedDescription; return }
         guard value != environment else { return }
         clearAccount(); environment = value; updateLogoutCleanupState(); message = ""; restored = false
         do { try JSONEncoder().encode(value.rawValue).write(to: preference, options: .atomic); try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: preference.path) }

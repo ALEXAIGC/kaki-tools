@@ -3,22 +3,23 @@ import AppKit
 import CoreImage.CIFilterBuiltins
 
 enum AccountConnectionSite: String, CaseIterable, Identifiable {
-    case studio, dreamina
+    case studio, dreamina, codex
     var id: String { rawValue }
-    var title: String { self == .studio ? "KAKI Studio" : "即梦 AI" }
-    var accent: Color { self == .studio ? SettingsStyle.accent : Color(red: 0.04, green: 0.65, blue: 0.7) }
+    var title: String { self == .studio ? "KAKI Studio" : self == .codex ? "Codex" : "即梦 AI" }
+    var accent: Color { self == .studio ? SettingsStyle.accent : self == .codex ? Color.primary : Color(red: 0.04, green: 0.65, blue: 0.7) }
 }
 
 @MainActor struct AccountConnectionsView: View {
     @ObservedObject var studio: StudioStore
     @ObservedObject var classicCli: ClassicCliConnection
+    @ObservedObject var codex: CodexConnection
     var openLibrary: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var expanded: AccountConnectionSite?
 
-    init(studio: StudioStore, classicCli: ClassicCliConnection, openLibrary: @escaping () -> Void,
+    init(studio: StudioStore, classicCli: ClassicCliConnection, codex: CodexConnection, openLibrary: @escaping () -> Void,
          expanded: AccountConnectionSite? = nil) {
-        self.studio = studio; self.classicCli = classicCli; self.openLibrary = openLibrary
+        self.studio = studio; self.classicCli = classicCli; self.codex = codex; self.openLibrary = openLibrary
         _expanded = State(initialValue: expanded)
     }
 
@@ -64,11 +65,13 @@ enum AccountConnectionSite: String, CaseIterable, Identifiable {
         (notification.object as? NSWindow)?.contentView is NSHostingView<NativeSettingsView>
     }
     private func domain(_ site: AccountConnectionSite) -> String {
-        site == .studio ? (studio.environment.siteLabel + " · " + (studio.environment.baseURL.host ?? "kakiai.xin")) : "jimeng.jianying.com"
+        if site == .codex { return "本机 Codex CLI" }
+        return site == .studio ? (studio.environment.siteLabel + " · " + (studio.environment.baseURL.host ?? "kakitv.com")) : "jimeng.jianying.com"
     }
-    private func active(_ site: AccountConnectionSite) -> Bool { site == .studio ? studio.user != nil : classicCli.connected }
+    private func active(_ site: AccountConnectionSite) -> Bool { site == .studio ? studio.user != nil : site == .codex ? codex.enabled : classicCli.connected }
     private func status(_ site: AccountConnectionSite) -> String {
         if site == .studio { return studio.user != nil ? "已登录" : "未登录" }
+        if site == .codex { return codex.busy ? "生成中" : codex.enabled ? "已启用" : codex.loggedIn ? "已登录" : codex.installed ? "待登录" : "待检查" }
         if classicCli.connected { return "已连接" }
         if classicCli.interactionBusy { return "处理中" }
         if !classicCli.installed { return "待安装" }
@@ -76,6 +79,7 @@ enum AccountConnectionSite: String, CaseIterable, Identifiable {
     }
     private func subtitle(_ site: AccountConnectionSite) -> String {
         if site == .studio { return studio.user.map { $0.name ?? $0.email } ?? "素材与工作区" }
+        if site == .codex { return "图片生成与画布入库" }
         if !classicCli.installed { return "需先安装本机 CLI" }
         return classicCli.connected ? classicCli.targetWorkspaceName : "本机生成"
     }
@@ -83,7 +87,7 @@ enum AccountConnectionSite: String, CaseIterable, Identifiable {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 10) {
                 RoundedRectangle(cornerRadius: 2).fill(site.accent).frame(width: 3, height: 18)
-                Text(site == .studio ? "Studio 账号" : "即梦连接")
+                Text(site == .studio ? "Studio 账号" : site == .codex ? "Codex 连接" : "即梦连接")
                     .font(.system(size: 15, weight: .semibold))
                 Spacer()
                 Button { select(nil) } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 26, height: 26) }
@@ -92,6 +96,7 @@ enum AccountConnectionSite: String, CaseIterable, Identifiable {
             }
             Group {
                 if site == .studio { StudioAccountView(studio: studio, openLibrary: openLibrary, embedded: true) }
+                else if site == .codex { CodexConnectionView(connection: codex) }
                 else { ClassicCliConnectionView(connection: classicCli) }
             }
         }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
@@ -153,6 +158,8 @@ private struct WebsiteLogo: View {
             RoundedRectangle(cornerRadius: 11).fill(site.accent.opacity(0.09))
             if site == .studio {
                 Text("KAKI").font(.system(size: 16, weight: .black)).italic().foregroundStyle(SettingsStyle.accent)
+            } else if site == .codex {
+                Image(systemName: "terminal").font(.system(size: 23, weight: .medium)).foregroundStyle(.primary)
             } else if let logo = Self.dreamina {
                 Image(nsImage: logo).resizable().scaledToFit().padding(5)
             } else { Image(systemName: "sparkles").font(.system(size: 24)).foregroundStyle(site.accent) }
